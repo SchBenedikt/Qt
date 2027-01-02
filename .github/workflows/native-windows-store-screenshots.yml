@@ -57,6 +57,27 @@ jobs:
           "OPENSSL_ROOT_DIR=$($root -replace '\\', '/')/x64" | Out-File -Append $env:GITHUB_ENV
           "$root\x64\bin" | Out-File -Append $env:GITHUB_PATH
       # A missing cache or unavailable service must not prevent a normal build.
+      - name: Select a Python version supported by Pillow
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Prepare isolated fixture
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow installation failed' }
+          python .github/store-screenshot-fixture/fetch_media.py
+          if ($LASTEXITCODE -ne 0) { throw 'Photo download failed' }
+          $dir = Resolve-Path '.github/store-screenshot-fixture'
+          $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+          if ($openssl) { $cmd = $openssl.Source }
+          else { $cmd = 'C:/Program Files/Git/usr/bin/openssl.exe' }
+          & $cmd req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$dir/demo.key" -out "$dir/demo.crt" -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost' -addext 'basicConstraints=critical,CA:TRUE'
+          if ($LASTEXITCODE -ne 0) { throw 'Local test certificate generation failed' }
+          & $cmd x509 -in "$dir/demo.crt" -outform DER -out "$dir/demo.cer"
+          if ($LASTEXITCODE -ne 0) { throw 'Local certificate conversion failed' }
+          $cert = Import-Certificate -FilePath "$dir/demo.cer" -CertStoreLocation Cert:/CurrentUser/Root
+          "DEMO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append $env:GITHUB_ENV
       - name: Set up compiler cache
         id: compiler-cache
         continue-on-error: true
@@ -76,23 +97,6 @@ jobs:
       - name: Build
         shell: pwsh
         run: cmake --build build --target alohasocial -- -k 0
-      - name: Prepare isolated fixture
-        shell: pwsh
-        run: |
-          python -m pip install Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { throw 'Pillow installation failed' }
-          python .github/store-screenshot-fixture/fetch_media.py
-          if ($LASTEXITCODE -ne 0) { throw 'Photo download failed' }
-          $dir = Resolve-Path '.github/store-screenshot-fixture'
-          $openssl = Get-Command openssl -ErrorAction SilentlyContinue
-          if ($openssl) { $cmd = $openssl.Source }
-          else { $cmd = 'C:/Program Files/Git/usr/bin/openssl.exe' }
-          & $cmd req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$dir/demo.key" -out "$dir/demo.crt" -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost' -addext 'basicConstraints=critical,CA:TRUE'
-          if ($LASTEXITCODE -ne 0) { throw 'Local test certificate generation failed' }
-          & $cmd x509 -in "$dir/demo.crt" -outform DER -out "$dir/demo.cer"
-          if ($LASTEXITCODE -ne 0) { throw 'Local certificate conversion failed' }
-          $cert = Import-Certificate -FilePath "$dir/demo.cer" -CertStoreLocation Cert:/CurrentUser/Root
-          "DEMO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append $env:GITHUB_ENV
       - name: Render actual application in Windows
         shell: pwsh
         run: .github/store-screenshot-fixture/capture.ps1
