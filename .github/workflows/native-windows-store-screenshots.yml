@@ -114,6 +114,25 @@ jobs:
         run: cmake --build build --target alohasocial -- -k 0
       # Only trust this disposable, one-day localhost certificate while
       # the capture runs. The GitHub-hosted Windows VM is not a user device.
+      - name: Configure real Full-HD runner display
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep -Seconds 2
+          Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class DisplayMetrics {
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+          }
+          '@
+          [DisplayMetrics]::SetProcessDPIAware() | Out-Null
+          $w = [DisplayMetrics]::GetSystemMetrics(0)
+          $h = [DisplayMetrics]::GetSystemMetrics(1)
+          Write-Host "Actual runner display: ${w}x${h}"
+          if ($w -lt 1920 -or $h -lt 1080) { throw 'Runner did not switch to Full HD' }
       - name: Trust isolated localhost fixture non-interactively
         timeout-minutes: 2
         shell: pwsh

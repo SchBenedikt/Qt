@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force "$settings/Nextcloud" | Out-Null
 $env:ALOHA_SETTINGS_DIR = $settings
 $env:QT_QPA_PLATFORM = 'windows'
 $env:QT_FORCE_STDERR_LOGGING = '1'
-$env:QT_SCALE_FACTOR = '1.5'
+$env:QT_SCALE_FACTOR = '1'
 $env:SSL_CERT_FILE = Join-Path $root 'demo.crt'
 $env:QT_LOGGING_RULES = 'qt.network.ssl.warning=true'
 Add-Type @'
@@ -15,10 +15,18 @@ using System;
 using System.Runtime.InteropServices;
 public static class NativeWindow {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,int X,int Y,int cx,int cy,uint uFlags);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
 }
 '@
 [NativeWindow]::SetProcessDPIAware() | Out-Null
+$screenWidth = [NativeWindow]::GetSystemMetrics(0)
+$screenHeight = [NativeWindow]::GetSystemMetrics(1)
+Write-Host "Capture display: ${screenWidth}x${screenHeight}"
+if ($screenWidth -lt 1920 -or $screenHeight -lt 1080) { throw 'Full-HD display not available' }
 $exe = Join-Path $PWD 'build/bin/alohasocial.exe'
 $cases = @(
     @{Name='01-Photo-Gallery';Theme='dark';Args=@('--mode','2')},
@@ -52,20 +60,34 @@ foreach ($lang in @('de','en')) {
             $appArgs = @('--screenshot',$png,'--connect','https://127.0.0.1:19473') + $case.Args
             $app = Start-Process $exe -PassThru -RedirectStandardError $log -ArgumentList $appArgs
             try {
-                # Request an actual larger native application window, then let
-                # Aloha's existing screenshot tool grab its rendered Qt scene.
+                # Maximize the actual native app and verify its physical client
+                # area before Aloha's unchanged screenshot tool grabs the scene.
+                $maximized = $false
                 for ($i=0; $i -lt 28; $i++) {
                     if ($app.HasExited) { break }
                     $app.Refresh()
-                    if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
-                        [NativeWindow]::SetWindowPos($app.MainWindowHandle,[IntPtr]::Zero,0,0,1790,1300,0x0014) | Out-Null
-                        break
+                    $hwnd = $app.MainWindowHandle
+                    if ($hwnd -ne [IntPtr]::Zero) {
+                        if (![NativeWindow]::IsZoomed($hwnd)) {
+                            [NativeWindow]::ShowWindow($hwnd, 3) | Out-Null
+                        }
+                        $rect = New-Object NativeWindow+RECT
+                        if ([NativeWindow]::GetClientRect($hwnd, [ref]$rect)) {
+                            $w = $rect.Right - $rect.Left
+                            $h = $rect.Bottom - $rect.Top
+                            if ([NativeWindow]::IsZoomed($hwnd) -and $w -ge 1600 -and $h -ge 850) {
+                                Write-Host "Maximized native window: ${w}x${h} ($($case.Name), $lang)"
+                                $maximized = $true
+                                break
+                            }
+                        }
                     }
                     Start-Sleep -Milliseconds 250
                 }
+                if (!$maximized) { throw "Native application did not maximize to desktop dimensions: $($case.Name)" }
                 if (!$app.WaitForExit(90000)) { throw "Screenshot timed out: $($case.Name)" }
                 if ($app.ExitCode -ne 0 -or !(Test-Path $png)) { Get-Content $log; throw "Screenshot failed: $($case.Name)" }
-                python -c "from PIL import Image; import sys; im=Image.open(sys.argv[1]); print(im.size); assert im.width >= 1366 and im.height >= 768, im.size" $png
+                python -c "from PIL import Image; import sys; im=Image.open(sys.argv[1]); print(im.size); assert im.width >= 1600 and im.height >= 850 and im.width / im.height > 1.65, im.size" $png
                 if ($LASTEXITCODE -ne 0) { throw "Screenshot resolution below recommendation: $png" }
             } finally { if (!$app.HasExited) {$app.Kill(); $app.WaitForExit()} }
         }
