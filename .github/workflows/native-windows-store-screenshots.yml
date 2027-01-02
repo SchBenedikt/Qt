@@ -72,7 +72,20 @@ jobs:
           $openssl = Get-Command openssl -ErrorAction SilentlyContinue
           if ($openssl) { $cmd = $openssl.Source }
           else { $cmd = 'C:/Program Files/Git/usr/bin/openssl.exe' }
-          & $cmd req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$dir/demo.key" -out "$dir/demo.crt" -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost' -addext 'basicConstraints=critical,CA:TRUE'
+          @'
+          [req]
+          distinguished_name = dn
+          prompt = no
+          x509_extensions = extensions
+          [dn]
+          CN = localhost
+          [extensions]
+          subjectAltName = IP:127.0.0.1,DNS:localhost
+          basicConstraints = critical,CA:TRUE
+          keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
+          '@ | Set-Content -Encoding ascii "$dir/demo-openssl.cnf"
+          $env:OPENSSL_CONF = "$dir/demo-openssl.cnf"
+          & $cmd req -x509 -newkey rsa:2048 -nodes -days 1 -config "$dir/demo-openssl.cnf" -keyout "$dir/demo.key" -out "$dir/demo.crt"
           if ($LASTEXITCODE -ne 0) { throw 'Local test certificate generation failed' }
           & $cmd x509 -in "$dir/demo.crt" -outform DER -out "$dir/demo.cer"
           if ($LASTEXITCODE -ne 0) { throw 'Local certificate conversion failed' }
