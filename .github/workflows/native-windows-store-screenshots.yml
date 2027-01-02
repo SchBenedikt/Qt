@@ -62,6 +62,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Prepare isolated fixture
+        timeout-minutes: 5
         shell: pwsh
         run: |
           python -m pip install --only-binary=:all: Pillow==11.3.0
@@ -89,8 +90,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Local test certificate generation failed' }
           & $cmd x509 -in "$dir/demo.crt" -outform DER -out "$dir/demo.cer"
           if ($LASTEXITCODE -ne 0) { throw 'Local certificate conversion failed' }
-          $cert = Import-Certificate -FilePath "$dir/demo.cer" -CertStoreLocation Cert:/CurrentUser/Root
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new("$dir/demo.cer")
           "DEMO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append $env:GITHUB_ENV
+          Write-Host "Generated temporary localhost certificate $($cert.Thumbprint)"
       - name: Set up compiler cache
         id: compiler-cache
         continue-on-error: true
@@ -110,14 +112,32 @@ jobs:
       - name: Build
         shell: pwsh
         run: cmake --build build --target alohasocial -- -k 0
+      # Only trust this disposable, one-day localhost certificate while
+      # the capture runs. The GitHub-hosted Windows VM is not a user device.
+      - name: Trust isolated localhost fixture non-interactively
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path '.github/store-screenshot-fixture'
+          if ($env:DEMO_CERT_THUMBPRINT -notmatch '^[A-Fa-f0-9]{40}$') { throw 'Invalid fixture certificate thumbprint' }
+          Write-Host 'Installing temporary localhost certificate in disposable runner machine store'
+          & certutil.exe -f -addstore Root "$dir/demo.cer"
+          if ($LASTEXITCODE -ne 0) { throw 'Temporary certificate installation failed' }
+          if (!(Test-Path "Cert:/LocalMachine/Root/$env:DEMO_CERT_THUMBPRINT")) { throw 'Temporary certificate missing from trust store' }
+          Write-Host 'Temporary certificate verified'
       - name: Render actual application in Windows
+        timeout-minutes: 15
         shell: pwsh
         run: .github/store-screenshot-fixture/capture.ps1
       - name: Remove temporary fixture certificate
         if: always()
+        timeout-minutes: 2
         shell: pwsh
         run: |
-          if ($env:DEMO_CERT_THUMBPRINT) { Remove-Item "Cert:/CurrentUser/Root/$env:DEMO_CERT_THUMBPRINT" -ErrorAction SilentlyContinue }
+          if ($env:DEMO_CERT_THUMBPRINT -match '^[A-Fa-f0-9]{40}$' -and (Test-Path "Cert:/LocalMachine/Root/$env:DEMO_CERT_THUMBPRINT")) {
+            & certutil.exe -delstore Root $env:DEMO_CERT_THUMBPRINT
+            if ($LASTEXITCODE -ne 0 -or (Test-Path "Cert:/LocalMachine/Root/$env:DEMO_CERT_THUMBPRINT")) { throw 'Temporary certificate removal failed' }
+          }
       - name: Keep PNGs and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
