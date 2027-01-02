@@ -1,0 +1,52 @@
+[
+  {
+    "key": "lake",
+    "file": "Grand Teton National Park Mountains.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Grand_Teton_National_Park_Mountains.jpg",
+    "size": [
+      1400,
+      1050
+    ],
+    "license": "CC0 or public domain (source page verified)"
+  },
+  {
+    "key": "coffee",
+    "file": "Coffee, flowers and books (Unsplash).jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Coffee%2C_flowers_and_books_%28Unsplash%29.jpg",
+    "size": [
+      1400,
+      934
+    ],
+    "license": "CC0 or public domain (source page verified)"
+  },
+  {
+    "key": "sunset",
+    "source": "https://www.pexels.com/photo/lake-and-mountains-at-sundown-4912201/",
+    "author": "Emeric Laperriere",
+    "size": [
+      1200,
+      750
+    ],
+    "license": "Pexels free license (https://www.pexels.com/license/)"
+  },
+  {
+    "key": "dog",
+    "source": "https://www.pexels.com/photo/beagle-dog-standing-on-the-shore-of-the-lake-at-sunset-19562406/",
+    "author": "Kim Dubois",
+    "size": [
+      1195,
+      750
+    ],
+    "license": "Pexels free license (https://www.pexels.com/license/)"
+  },
+  {
+    "key": "alps",
+    "source": "https://www.pexels.com/photo/lake-in-forest-with-mountain-behind-19726585/",
+    "author": "Finn Semmer",
+    "size": [
+      516,
+      750
+    ],
+    "license": "Pexels free license (https://www.pexels.com/license/)"
+  }
+]

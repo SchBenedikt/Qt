@@ -1,0 +1,111 @@
+# One-off native Windows screenshots for Aloha Social's Store listing.
+name: Native Windows store screenshots
+on:
+  push:
+    branches: [dot/windows-store-shots-20270102]
+permissions:
+  contents: read
+env:
+  QT_CURRENT: 6.10.3
+  QT_MODULES: qtwebsockets qtmultimedia qtshadertools
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_VERSION: aloha-qt-ci-v1
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+jobs:
+  capture:
+    if: github.repository == 'SchBenedikt/Qt'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_CURRENT }}
+          arch: win64_msvc2022_64
+          modules: ${{ env.QT_MODULES }}
+          cache: true
+          dir: ${{ runner.temp }}
+      - name: Keep the libmpv download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: libmpv-download
+          key: libmpv-${{ hashFiles('app/packaging/windows/fetch-libmpv.ps1') }}
+      - name: Install libmpv
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "libmpv"
+          app/packaging/windows/fetch-libmpv.ps1 -Destination $root -Download "$PWD/libmpv-download"
+          "MPV_ROOT=$($root -replace '\\', '/')" | Out-File -Append $env:GITHUB_ENV
+          "$root\bin" | Out-File -Append $env:GITHUB_PATH
+      - name: Keep the OpenSSL download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: openssl-download
+          key: openssl-${{ hashFiles('app/packaging/windows/fetch-openssl.ps1') }}
+      # The one of the package, and not the one this machine has.
+      - name: Install OpenSSL
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "openssl"
+          app/packaging/windows/fetch-openssl.ps1 -Destination $root -Download "$PWD/openssl-download"
+          "OPENSSL_ROOT_DIR=$($root -replace '\\', '/')/x64" | Out-File -Append $env:GITHUB_ENV
+          "$root\x64\bin" | Out-File -Append $env:GITHUB_PATH
+      # A missing cache or unavailable service must not prevent a normal build.
+      - name: Set up compiler cache
+        id: compiler-cache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: "v0.23.0"
+      - name: Configure
+        shell: pwsh
+        # Warnings are not errors here yet: MSVC has not been this code's
+        # compiler for long enough.
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_CXX_COMPILER=cl
+          ${{ steps.compiler-cache.outcome == 'success' && '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache' || '' }}
+          ${{ steps.compiler-cache.outcome == 'success' && '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' || '' }}
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --target alohasocial -- -k 0
+      - name: Prepare isolated fixture
+        shell: pwsh
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow installation failed' }
+          python .github/store-screenshot-fixture/fetch_media.py
+          if ($LASTEXITCODE -ne 0) { throw 'Photo download failed' }
+          $dir = Resolve-Path '.github/store-screenshot-fixture'
+          $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+          if ($openssl) { $cmd = $openssl.Source }
+          else { $cmd = 'C:/Program Files/Git/usr/bin/openssl.exe' }
+          & $cmd req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$dir/demo.key" -out "$dir/demo.crt" -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost' -addext 'basicConstraints=critical,CA:TRUE'
+          if ($LASTEXITCODE -ne 0) { throw 'Local test certificate generation failed' }
+          & $cmd x509 -in "$dir/demo.crt" -outform DER -out "$dir/demo.cer"
+          if ($LASTEXITCODE -ne 0) { throw 'Local certificate conversion failed' }
+          $cert = Import-Certificate -FilePath "$dir/demo.cer" -CertStoreLocation Cert:/CurrentUser/Root
+          "DEMO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append $env:GITHUB_ENV
+      - name: Render actual application in Windows
+        shell: pwsh
+        run: .github/store-screenshot-fixture/capture.ps1
+      - name: Remove temporary fixture certificate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:DEMO_CERT_THUMBPRINT) { Remove-Item "Cert:/CurrentUser/Root/$env:DEMO_CERT_THUMBPRINT" -ErrorAction SilentlyContinue }
+      - name: Keep PNGs and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-windows-store-screenshots
+          path: store-screenshots/
+          if-no-files-found: warn
+          retention-days: 7
